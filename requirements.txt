@@ -11,7 +11,8 @@ openai>=1.40.0  # Ensure modern openai package (ensure types module present)
 openai-harmony
 humanize
 atomicwrites
-cryptography==46.0.0
+cryptography==50.0.2  # 46.0.0 had published advisories (pip-audit); Fernet API unchanged
 sortedcontainers
 datasets
+pyarrow<26  # pyarrow>=26 refuses to import with numpy<2 (pinned above); unpinned it broke fresh installs
 

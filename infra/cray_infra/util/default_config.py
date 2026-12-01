@@ -114,8 +114,15 @@ class Config(BaseModel):
 
     hf_token: str = ""
 
-    hf_encrypted_token: bytes = b"gAAAAABpyvSQu2QUlUfp-YavLwueXqCU0j2Lhe9Lddij4B-qV3JngfcH4uCtjVGXlWAyM2o91nZXhsS3B3q3zKNiLxnxhFpJd0ddbwWPysez2OpZX4jTFOA9-xjQVk454A_qk6pdJxMv"
-    encryption_key: bytes = b"JAJOZunNSRFeXWXWVVVJfiKSzdzFMw0yFn8_JK50h60="
+    # Operator-supplied only (e.g. SCALARLM_HF_ENCRYPTED_TOKEN and
+    # SCALARLM_ENCRYPTION_KEY from a secret). No default credential ships
+    # in source; see docs/security-audit.md.
+    hf_encrypted_token: str = ""
+    encryption_key: str = ""
+
+    # Comma-separated API keys. Empty = authentication disabled (default,
+    # backward compatible). See infra/cray_infra/api/fastapi/auth.py.
+    api_keys: str = ""
 
     # ------------------------------------------------------------------
     # OpenAI chat-completions queue (docs/openai-chat-completions-queue.md)

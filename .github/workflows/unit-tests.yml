@@ -13,5 +13,5 @@ jobs:
 
       - name: Run tests
         run: >
-            ./cray test
+            ./scalarlm test
 

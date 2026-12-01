@@ -6,6 +6,8 @@ resolution (HF_TOKEN env → config.hf_token plaintext → Fernet-decrypted
 fallback).
 """
 
+import os
+
 import pytest
 
 from cray_infra.huggingface.get_hf_token import get_hf_token
@@ -41,27 +43,56 @@ def test_hf_token_config_plaintext_beats_encrypted(tmp_path, monkeypatch):
     assert get_hf_token() == "plaintext-token"
 
 
-def test_hf_token_encrypted_fallback_decrypts_cleanly(tmp_path, monkeypatch):
-    # With no HF_TOKEN and no SCALARLM_HF_TOKEN, the loader must Fernet-
-    # decrypt the baked-in `hf_encrypted_token` and return a non-empty string.
-    # We don't assert on the token value itself — keeping secrets out of test
-    # code — but the fact that the round-trip works is the contract.
+def test_hf_token_defaults_to_anonymous(tmp_path, monkeypatch):
+    # No HF_TOKEN, no plaintext, and no operator-supplied ciphertext/key:
+    # resolve to "" (anonymous Hub access). No credential ships in source.
     _empty_yaml_path(tmp_path, monkeypatch)
 
-    token = get_hf_token()
-
-    assert isinstance(token, str)
-    assert len(token) > 0
+    assert get_hf_token() == ""
 
 
-def test_hf_token_empty_string_config_falls_through_to_encrypted(tmp_path, monkeypatch):
-    # config["hf_token"] == "" triggers the encrypted-fallback branch.
-    # The default in default_config.py is "" so we just need env clean.
+def test_hf_token_no_default_credential_in_config():
+    from cray_infra.util.default_config import Config
+
+    cfg = Config()
+    assert cfg.hf_token == ""
+    assert cfg.hf_encrypted_token == ""
+    assert cfg.encryption_key == ""
+
+
+def test_hf_token_operator_encrypted_token_decrypts(tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+
     _empty_yaml_path(tmp_path, monkeypatch)
-    # Explicitly assert no override:
-    monkeypatch.delenv("SCALARLM_HF_TOKEN", raising=False)
+    key = Fernet.generate_key()
+    monkeypatch.setenv("SCALARLM_ENCRYPTION_KEY", key.decode())
+    monkeypatch.setenv(
+        "SCALARLM_HF_ENCRYPTED_TOKEN",
+        Fernet(key).encrypt(b"operator-token").decode(),
+    )
 
-    token = get_hf_token()
+    assert get_hf_token() == "operator-token"
 
-    assert isinstance(token, str)
-    assert len(token) > 0
+
+def test_hf_token_bad_key_falls_back_to_anonymous(tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+
+    _empty_yaml_path(tmp_path, monkeypatch)
+    monkeypatch.setenv("SCALARLM_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv(
+        "SCALARLM_HF_ENCRYPTED_TOKEN",
+        Fernet(Fernet.generate_key()).encrypt(b"x").decode(),
+    )
+
+    assert get_hf_token() == ""
+
+
+def test_export_hf_token_skips_empty(tmp_path, monkeypatch):
+    from cray_infra.huggingface.get_hf_token import export_hf_token
+
+    _empty_yaml_path(tmp_path, monkeypatch)
+    monkeypatch.delenv("HUGGING_FACE_HUB_TOKEN", raising=False)
+
+    export_hf_token()
+
+    assert "HUGGING_FACE_HUB_TOKEN" not in os.environ

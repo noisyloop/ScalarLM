@@ -151,8 +151,14 @@ Defaults:
 | Field | Default | Purpose |
 |---|---|---|
 | `hf_token` | `""` | Plaintext HF token. If set, overrides everything below. |
-| `hf_encrypted_token` | Fernet-encrypted placeholder | Default encrypted token, kept out of plaintext in the repo. |
-| `encryption_key` | 32-byte Fernet key | Decrypts `hf_encrypted_token`. |
+| `hf_encrypted_token` | `""` | Optional operator-supplied Fernet ciphertext of an HF token. No default ships in source. |
+| `encryption_key` | `""` | Operator-supplied Fernet key that decrypts `hf_encrypted_token`. |
+
+#### API authentication
+
+| Field | Default | Purpose |
+|---|---|---|
+| `api_keys` | `""` | Comma-separated API keys (`SCALARLM_API_KEYS`). Empty = auth disabled. When set, every route except `/v1/health*`, `/` and `/app/*` requires `Authorization: Bearer <key>` or `X-API-Key: <key>`. See `infra/cray_infra/api/fastapi/auth.py`. |
 
 See §3 for the resolution algorithm and how to rotate these.
 
@@ -359,69 +365,48 @@ Fields not specified fall back to `JobConfig` defaults. The SDK does no local va
 
 ## 3. Hugging Face Token Resolution
 
-There are four sources for the HF token, checked in priority order:
+Sources for the HF token, checked in priority order:
 
 ```
-1. os.environ["HF_TOKEN"]                   ──► return verbatim
-2. config["hf_token"]   (if != "")          ──► return verbatim
-3. Fernet.decrypt(config["hf_encrypted_token"], config["encryption_key"])
+1. os.environ["HF_TOKEN"]                     ──► return verbatim
+2. config["hf_token"]   (SCALARLM_HF_TOKEN)   ──► return verbatim
+3. Fernet(config["encryption_key"]).decrypt(config["hf_encrypted_token"])
+       only if the operator supplied BOTH values
+4. ""                                          ──► anonymous Hub access
 ```
 
-Implementation (`infra/cray_infra/huggingface/get_hf_token.py:9`):
+Implementation: `infra/cray_infra/huggingface/get_hf_token.py`. Callers
+(`one_server/create_vllm.py`, `ml/cray_megatron/main.py`) use
+`export_hf_token()`, which sets `HUGGING_FACE_HUB_TOKEN` only when a
+non-empty token was resolved. Anonymous access works for all public models;
+gated models need one of sources 1-3.
 
-```python
-def get_hf_token():
-    if "HF_TOKEN" in os.environ:
-        return os.environ["HF_TOKEN"]
+> **Changed in Phase 1 (see `docs/security-audit.md`).** Earlier versions
+> shipped a default `hf_encrypted_token` together with its `encryption_key`
+> in `default_config.py`. Because the key sat next to the ciphertext, the
+> embedded token was effectively public. Both defaults were removed. Anyone
+> relying on them must now provide a token explicitly.
 
-    config = get_config()
-    if config["hf_token"] != "":
-        return config["hf_token"]
+### 3.1 Providing an encrypted token (optional)
 
-    encrypted_token = config["hf_encrypted_token"]
-    key             = config["encryption_key"]
-    cipher = Fernet(key)
-    return cipher.decrypt(encrypted_token).decode()
+Prefer `HF_TOKEN` from a Kubernetes/Docker secret. If you need the Fernet
+form, generate an operator-owned key and ciphertext:
+
+```bash
+python -m cray_infra.huggingface.encrypt   # prompts for the token, prints key + ciphertext
 ```
 
-Callers:
-
-- `one_server/create_vllm.py:33` — before building the vLLM app. `os.environ["HUGGING_FACE_HUB_TOKEN"] = get_hf_token()`.
-- `ml/cray_megatron/main.py:33` — before training loads the HF model. Same pattern.
-
-Setting `os.environ["HUGGING_FACE_HUB_TOKEN"]` is what actually reaches `transformers.from_pretrained` and vLLM's own model loader — the ScalarLM `Config` field is just where the token *comes from*.
-
-### 3.1 Rotating the encrypted token
-
-A helper script exists at `infra/cray_infra/huggingface/encrypt.py`:
-
-```python
-from cryptography.fernet import Fernet
-key = b"JAJOZunNSRFeXWXWVVVJfiKSzdzFMw0yFn8_JK50h60="
-cipher = Fernet(key)
-plaintext = "<your new hf token here>"
-encrypted = cipher.encrypt(plaintext.encode())
-print(f"Encrypted: {encrypted}")
-# Paste the output into Config.hf_encrypted_token
-```
-
-To rotate:
-
-1. Generate the encrypted bytes with the snippet above using the current `encryption_key`.
-2. Paste them into `default_config.py:66` (`hf_encrypted_token`).
-
-To rotate the *key* itself, generate a new one with `Fernet.generate_key()`, re-encrypt the token with it, and update both fields together. Both fields are `bytes` — keep the `b"..."` prefix.
+Then inject both via secrets as `SCALARLM_ENCRYPTION_KEY` and
+`SCALARLM_HF_ENCRYPTED_TOKEN`. Never commit either value.
 
 ### 3.2 Priority, in practice
 
 | Context | Typical setting |
 |---|---|
-| Production Kubernetes | `hf_token` via ConfigMap (or Secret → env var) |
+| Production Kubernetes | `HF_TOKEN` from a Secret |
 | Local Docker dev | `export HF_TOKEN=...` outside the container, forwarded via `docker-compose` |
 | CI / ephemeral | `HF_TOKEN` env var |
-| Public/shared image | `hf_encrypted_token` — token embedded in the image without plaintext leakage |
-
-The encrypted-token fallback is explicitly designed for the last case: ship a container that can pull gated models from HF without needing the operator to provision a secret. Not a high-security posture — the encryption key is in the same config file — but it keeps plaintext out of `git`, image layers, and process listings.
+| Public models only | nothing (anonymous) |
 
 ---
 

@@ -35,7 +35,8 @@ class TokenformerModel(AdapterModel):
         checkpoint_file = files[0]
         tokenformers = {}
         
-        state_dict = torch.load(checkpoint_file, map_location=device)
+        # weights_only: never unpickle arbitrary objects from a checkpoint file.
+        state_dict = torch.load(checkpoint_file, map_location=device, weights_only=True)
         module_state_dict = state_dict.get('model_state_dict', state_dict)
         
         for module, tensor in module_state_dict.items():

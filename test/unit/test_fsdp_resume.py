@@ -12,8 +12,13 @@ The full unwrap -> load round-trip runs through real SimpleFSDP at
 world_size=1, where sharding is identity and the stubbed allgather is a copy.
 """
 
+import pytest
 import torch
 from torch import nn
+
+# fsdp.py imports the compiled gpu_aware_mpi extension at module load
+# (present in the ScalarLM image). Skip cleanly on hosts without it.
+pytest.importorskip("gpu_aware_mpi")
 
 from cray_megatron.megatron.distribution.fsdp import (
     SimpleFSDP,

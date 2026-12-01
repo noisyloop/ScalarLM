@@ -121,9 +121,62 @@ async def test_write_chunk_unknown_session(tmp_path, monkeypatch):
     body = b"x"
     with pytest.raises(HTTPException) as exc:
         await chunked_upload.write_chunk(
-            "nonexistent", 0, hashlib.sha256(body).hexdigest(), body
+            "0" * 32, 0, hashlib.sha256(body).hexdigest(), body
         )
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_id", ["..", "nonexistent", "../" + "0" * 32, "A" * 32, ""])
+async def test_malformed_upload_id_rejected(tmp_path, monkeypatch, bad_id):
+    _configure(tmp_path, monkeypatch)
+    body = b"x"
+    with pytest.raises(HTTPException) as exc:
+        await chunked_upload.write_chunk(
+            bad_id, 0, hashlib.sha256(body).hexdigest(), body
+        )
+    assert exc.value.status_code == 400
+    with pytest.raises(HTTPException) as exc:
+        await chunked_upload.finalize_upload(UploadFinalizeRequest(upload_id=bad_id))
+    assert exc.value.status_code == 400
+    # The staging root's parent must survive a ".." finalize attempt.
+    assert tmp_path.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("index", [-1, 10_000])
+async def test_write_chunk_index_out_of_range(tmp_path, monkeypatch, index):
+    _configure(tmp_path, monkeypatch)
+    _, archive_bytes = _make_archive(tmp_path)
+    resp, _ = await _run_init({"model": "m"}, archive_bytes, 4096)
+    body = b"x"
+    with pytest.raises(HTTPException) as exc:
+        await chunked_upload.write_chunk(
+            resp.upload_id, index, hashlib.sha256(body).hexdigest(), body
+        )
+    assert exc.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_finalize_rejects_path_traversal_archive(tmp_path, monkeypatch):
+    import io
+
+    _configure(tmp_path, monkeypatch)
+    archive_path = tmp_path / "evil.tar.gz"
+    with tarfile.open(archive_path, "w:gz") as tar:
+        info = tarfile.TarInfo("../../pwned.txt")
+        info.size = 1
+        tar.addfile(info, io.BytesIO(b"x"))
+    archive_bytes = archive_path.read_bytes()
+
+    resp, num_chunks = await _run_init({"model": "m"}, archive_bytes, len(archive_bytes))
+    await chunked_upload.write_chunk(
+        resp.upload_id, 0, hashlib.sha256(archive_bytes).hexdigest(), archive_bytes
+    )
+    with pytest.raises(HTTPException) as exc:
+        await chunked_upload.finalize_upload(UploadFinalizeRequest(upload_id=resp.upload_id))
+    assert exc.value.status_code == 400
+    assert not any(p.name == "pwned.txt" for p in tmp_path.rglob("pwned.txt"))
 
 
 @pytest.mark.asyncio

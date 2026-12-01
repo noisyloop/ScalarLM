@@ -53,6 +53,7 @@ from cray_infra.one_server.decode_error_body import decode_error_body
 from cray_infra.one_server.format_exception import format_exception
 
 from cray_infra.util.get_config import get_config
+from cray_infra.api.fastapi.auth import internal_auth_headers
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +100,9 @@ async def create_generate_worker(server_status):
     inflight = _InflightCounter()
 
     try:
-        session = aiohttp.ClientSession()
+        # Worker -> API calls (get_work / finish_work) must authenticate when
+        # API keys are configured; no-op headers otherwise.
+        session = aiohttp.ClientSession(headers=internal_auth_headers(config))
 
         while True:
             clear_finished_tasks(tasks)

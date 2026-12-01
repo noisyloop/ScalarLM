@@ -1,4 +1,5 @@
 import os
+import platform as py_platform
 from setuptools import setup
 from torch.utils import cpp_extension
 
@@ -46,11 +47,14 @@ elif platform == 'cuda':
     libraries.extend(['cudart', 'rt'])
 elif platform == 'cpu':
     os.environ['CXX'] = '/usr/bin/mpicxx'
+    # Debian/Ubuntu multiarch path for the host architecture (was hardcoded
+    # to aarch64, which silently relied on mpicxx to find headers on x86_64).
+    multiarch = f"{py_platform.machine()}-linux-gnu"
     include_dirs.extend([
-        '/usr/lib/aarch64-linux-gnu/openmpi/include',
+        f'/usr/lib/{multiarch}/openmpi/include',
     ])
     library_dirs.extend([
-        '/usr/lib/aarch64-linux-gnu/openmpi/lib',
+        f'/usr/lib/{multiarch}/openmpi/lib',
     ])
     libraries.extend(['mpi', 'rt'])
 

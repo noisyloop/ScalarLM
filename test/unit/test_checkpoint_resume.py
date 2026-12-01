@@ -24,6 +24,10 @@ import json
 import os
 
 import pytest
+
+# Requires the compiled gpu_aware_mpi extension (present in the ScalarLM
+# image). Skip cleanly on hosts without it instead of erroring at collection.
+pytest.importorskip("gpu_aware_mpi")
 import torch
 from torch import nn
 from torch.optim import AdamW

@@ -1,0 +1,68 @@
+name: CI
+
+# CPU-only checks that run on every push and pull request. GPU/image builds
+# stay in the manually dispatched build-*.yml workflows.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"   # matches the runtime image
+
+      - name: Install MPI (needed by mpi4py and the gpu_aware_mpi extension)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libopenmpi-dev openmpi-bin
+
+      - name: Install Python dependencies (pinned)
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install -r test/requirements-ci.txt setuptools wheel
+
+      - name: Build gpu_aware_mpi (CPU)
+        run: |
+          python infra/cray_infra/training/gpu_aware_mpi/setup.py build_ext \
+            --build-temp "$RUNNER_TEMP/gam/tmp" --build-lib "$RUNNER_TEMP/gam/lib"
+
+      - name: Run unit tests
+        env:
+          OMPI_ALLOW_RUN_AS_ROOT: "1"
+          OMPI_ALLOW_RUN_AS_ROOT_CONFIRM: "1"
+        run: |
+          export PYTHONPATH="$RUNNER_TEMP/gam/lib"
+          export LD_LIBRARY_PATH="$(python -c 'import torch, os; print(os.path.join(os.path.dirname(torch.__file__), "lib"))')"
+          python -m pytest test/unit -q -p no:cacheprovider --timeout 120
+
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install MPI (mpi4py is built from source during resolution)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libopenmpi-dev
+      - name: Audit runtime requirements for known vulnerabilities
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          pip-audit -r requirements.txt --progress-spinner off
