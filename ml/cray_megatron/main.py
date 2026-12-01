@@ -1,5 +1,5 @@
 from cray_infra.training.training_job_status import TrainingJobStatus
-from cray_infra.huggingface.get_hf_token import get_hf_token
+from cray_infra.huggingface.get_hf_token import export_hf_token
 
 from cray_megatron.megatron.training_harness import TrainingHarness
 from cray_megatron.megatron import stop_flag
@@ -31,7 +31,7 @@ def main():
 
     harness = TrainingHarness()
 
-    os.environ["HUGGING_FACE_HUB_TOKEN"] = get_hf_token()
+    export_hf_token()
 
     try:
         setup_logging()

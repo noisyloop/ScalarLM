@@ -1,5 +1,6 @@
 
 from cray_infra.util.get_config import get_config
+from cray_infra.util.safe_extract import safe_extractall, UnsafeArchiveError
 
 from fastapi import Request, HTTPException, status
 from starlette.requests import ClientDisconnect
@@ -24,15 +25,16 @@ import logging
 logger = logging.getLogger(__name__)
 
 async def upload_training_data(request: Request):
+    config = get_config()
+    max_file_size = config["max_upload_file_size"]
+    max_request_body_size = config["max_upload_file_size"] * 2
+
+    # Each upload gets its own temp file. A shared fixed path let two
+    # concurrent uploads overwrite each other's archive mid-stream.
+    temp_filepath = get_temp_filepath()
 
     try:
-        temp_filepath = get_temp_filepath()
-
-        config = get_config()
-        max_file_size = config["max_upload_file_size"]
-        max_request_body_size = config["max_upload_file_size"] * 2
-
-        body_validator = MaxBodySizeValidator(max_file_size)
+        body_validator = MaxBodySizeValidator(max_request_body_size)
 
         file = FileTarget(temp_filepath, validator=MaxSizeValidator(max_file_size))
         params = ValueTarget()
@@ -47,31 +49,41 @@ async def upload_training_data(request: Request):
 
         end_time = time.time()
 
-        logger.info(f"Uploaded file in {end_time - start_time} seconds")
-        logger.info(f"Uploaded file to {temp_filepath}")
-        logger.info(f"Uploaded file size: {get_file_size(temp_filepath)} bytes")
-        logger.info(
-            f"Transfer rate: {get_file_size(temp_filepath) / (1.0e6 * (end_time - start_time))} MB/sec"
-        )
-
-        file_hash = get_file_hash(temp_filepath)
-
-        train_args = json.loads(params.value)
-
-        final_filepath, train_args = extract_and_prepare_job(
-            temp_filepath, file_hash.hexdigest(), train_args
-        )
-
-        # delete the tarball
-        os.remove(temp_filepath)
-
         if not file.multipart_filename:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="File is missing"
             )
 
+        file_size = get_file_size(temp_filepath)
+        elapsed = max(end_time - start_time, 1e-9)
+        logger.info(f"Uploaded file in {elapsed} seconds")
+        logger.info(f"Uploaded file to {temp_filepath}")
+        logger.info(f"Uploaded file size: {file_size} bytes")
+        logger.info(f"Transfer rate: {file_size / (1.0e6 * elapsed)} MB/sec")
+
+        try:
+            train_args = json.loads(params.value)
+        except (ValueError, TypeError) as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"'params' form field must be a JSON object: {e}",
+            )
+        if not isinstance(train_args, dict):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="'params' form field must be a JSON object",
+            )
+
+        file_hash = get_file_hash(temp_filepath)
+
+        final_filepath, train_args = extract_and_prepare_job(
+            temp_filepath, file_hash.hexdigest(), train_args
+        )
+
         return final_filepath, train_args
 
+    except HTTPException:
+        raise
     except ClientDisconnect:
         logger.warning("Client Disconnected")
         raise HTTPException(
@@ -87,6 +99,11 @@ async def upload_training_data(request: Request):
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"Maximum file size limit ({max_file_size} bytes) exceeded",
         )
+    except (UnsafeArchiveError, tarfile.TarError) as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Rejected training archive: {e}",
+        )
     except Exception as e:
         # Log the backtrace
         logger.exception(e)
@@ -95,11 +112,17 @@ async def upload_training_data(request: Request):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"There was an error uploading the file: {e}",
         )
+    finally:
+        # Always remove the uploaded tarball, including on failure paths.
+        if os.path.exists(temp_filepath):
+            os.remove(temp_filepath)
 
 
 def get_temp_filepath():
-    # Get a random temp file path
-    return os.path.join(tempfile.gettempdir(), "training_job.tar.gz")
+    # Unique per upload so concurrent uploads never share a file.
+    fd, path = tempfile.mkstemp(prefix="training_job_", suffix=".tar.gz")
+    os.close(fd)
+    return path
 
 
 def get_file_hash(filepath: str):
@@ -146,8 +169,9 @@ def extract_and_prepare_job(tar_path: str, dataset_hash: str, train_args: dict):
     final_dataset_filepath = os.path.join(job_directory, "dataset.jsonlines")
     train_args["training_data_path"] = final_dataset_filepath
 
-    with tarfile.open(tar_path, "r:*") as tar:
-        tar.extractall(job_directory)
+    # Validates every member (no absolute paths, "..", links or special
+    # files) before writing anything. Raises UnsafeArchiveError otherwise.
+    safe_extractall(tar_path, job_directory)
 
     ml_directory = os.path.join(job_directory, "ml")
     if not os.path.exists(ml_directory):

@@ -18,6 +18,8 @@ State layout:
 
 import hashlib
 import json
+import re
+import tarfile
 import os
 import shutil
 import tempfile
@@ -33,6 +35,7 @@ from cray_infra.api.fastapi.routers.request_types.upload_chunked_types import (
     UploadInitResponse,
 )
 from cray_infra.training.upload_training_data import extract_and_prepare_job
+from cray_infra.util.safe_extract import UnsafeArchiveError
 from cray_infra.util.get_config import get_config
 
 import logging
@@ -87,6 +90,15 @@ async def write_chunk(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Upload session {upload_id!r} not found",
+        )
+
+    # Bound the index by the manifest so a client cannot fill the disk with
+    # chunks beyond the declared num_chunks.
+    num_chunks = _read_manifest(session_dir)["num_chunks"]
+    if not 0 <= chunk_index < num_chunks:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"chunk_index {chunk_index} out of range [0, {num_chunks})",
         )
 
     if len(body) > chunk_size_limit:
@@ -187,9 +199,15 @@ async def finalize_upload(req: UploadFinalizeRequest):
             )
 
         dataset_hash = _hash_file(tmp_tar_path)
-        final_path, train_args = extract_and_prepare_job(
-            tmp_tar_path, dataset_hash, train_args
-        )
+        try:
+            final_path, train_args = extract_and_prepare_job(
+                tmp_tar_path, dataset_hash, train_args
+            )
+        except (UnsafeArchiveError, tarfile.TarError) as e:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Rejected training archive: {e}",
+            )
     finally:
         if os.path.exists(tmp_tar_path):
             os.remove(tmp_tar_path)
@@ -229,7 +247,18 @@ def reap_stale_uploads():
 # Helpers
 # ---------------------------------------------------------------------------
 
+_UPLOAD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
+
+
 def _session_dir(staging_root: str, upload_id: str) -> str:
+    # upload_id arrives from the URL/body. Only accept the uuid4().hex form
+    # that init_upload generates, so values such as ".." can never resolve
+    # to a directory outside the staging root (finalize rmtree()s it).
+    if not isinstance(upload_id, str) or not _UPLOAD_ID_RE.match(upload_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid upload_id",
+        )
     return os.path.join(staging_root, upload_id)
 
 

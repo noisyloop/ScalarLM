@@ -204,7 +204,7 @@ def main():
 Three points:
 
 - **Harness first.** `TrainingHarness` is constructed before `try` so even setup failures can write `FAILED`.
-- **HF token injection.** `get_hf_token()` decrypts `hf_encrypted_token` from `default_config.py:66` with the Fernet key at `:67`, exports it as `HUGGING_FACE_HUB_TOKEN`. Gives `from_pretrained` access to gated models without shipping plaintext credentials in the job config.
+- **HF token injection.** `export_hf_token()` resolves the token (`HF_TOKEN` → `hf_token` → operator-supplied Fernet ciphertext; see `docs/configuration.md` §3) and exports it as `HUGGING_FACE_HUB_TOKEN` only when one is configured. Without one, public models load anonymously.
 - **Signal handling.** The handler (registered for both `SIGTERM` and `SIGCONT`) sets a module-level latch in `ml/cray_megatron/megatron/stop_flag.py` and returns; it deliberately does **not** call `sys.exit()`. The training loop polls the latch at each step boundary, breaks cleanly, and `TrainingLoop.train()`'s post-loop checkpoint runs before the process exits. Without this, killing the trainer mid-step would force the next slice to redo work back to the previous `steps_per_checkpoint` boundary. The trainer never resubmits itself; queuing the next slice when a TRAINING/QUEUED job falls out of `squeue` is the API server's job (§5.4, §6.3).
 
 ### 4.2 Status lifecycle

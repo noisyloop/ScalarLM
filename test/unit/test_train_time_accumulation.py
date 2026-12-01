@@ -18,6 +18,10 @@ import json
 
 import pytest
 
+# Requires the compiled gpu_aware_mpi extension (present in the ScalarLM
+# image). Skip cleanly on hosts without it instead of erroring at collection.
+pytest.importorskip("gpu_aware_mpi")
+
 from cray_megatron.megatron.training_loop import TrainingLoop
 from cray_megatron.megatron.training_harness import TrainingHarness
 

@@ -333,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
 
     checkpoint_path = args.checkpoint or find_latest_checkpoint(job_dir)
     logger.info("Loading checkpoint %s", checkpoint_path)
-    checkpoint = torch.load(checkpoint_path, map_location="cpu")
+    checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
     state_dict = checkpoint.get("model_state_dict", checkpoint)
     metadata = checkpoint.get("metadata", {}) or {}
 

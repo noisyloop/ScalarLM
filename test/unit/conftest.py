@@ -30,11 +30,13 @@ def clean_scalarlm_env(monkeypatch):
     try:
         import scalarlm
         monkeypatch.setattr(scalarlm, "api_url", None, raising=False)
+        monkeypatch.setattr(scalarlm, "api_key", None, raising=False)
     except ImportError:
         pass
 
     try:
         import masint
         monkeypatch.setattr(masint, "api_url", None, raising=False)
+        monkeypatch.setattr(masint, "api_key", None, raising=False)
     except ImportError:
         pass

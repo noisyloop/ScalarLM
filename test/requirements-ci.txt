@@ -1,0 +1,23 @@
+# Pinned dependencies for the CPU unit-test CI job (.github/workflows/ci.yml).
+# Mirrors the runtime pins in /requirements.txt where they exist (numpy<2,
+# streaming-form-data 1.15.0, cryptography) so CI tests what ships.
+# torch is installed separately from the CPU wheel index in CI.
+-r ../requirements.txt
+numpy==1.26.4
+pyarrow==25.0.1
+fastapi==0.165.0
+fastapi-utils==0.8.0
+typing-inspect==0.9.0
+starlette==1.10.0
+pydantic==2.14.4
+aiohttp==3.14.5
+httpx==0.29.0
+PyYAML==6.0.4
+prometheus_client==0.26.0
+transformers==5.24.1
+safetensors==0.8.0
+peft==0.22.0
+pytest==9.2.0
+pytest-asyncio==1.5.0
+pytest-mock==3.17.0
+pytest-timeout==2.4.0

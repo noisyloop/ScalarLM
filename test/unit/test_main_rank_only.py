@@ -8,6 +8,10 @@ that prevents nested @main_rank_only calls from double-barriering.
 
 import pytest
 
+# Requires the compiled gpu_aware_mpi extension (present in the ScalarLM
+# image). Skip cleanly on hosts without it instead of erroring at collection.
+pytest.importorskip("gpu_aware_mpi")
+
 
 @pytest.fixture(autouse=True)
 def _reset_reentry_flag():

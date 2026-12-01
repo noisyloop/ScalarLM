@@ -3,7 +3,7 @@ import os
 import torch
 
 from cray_infra.util.get_config import get_config
-from cray_infra.huggingface.get_hf_token import get_hf_token
+from cray_infra.huggingface.get_hf_token import export_hf_token
 
 from vllm.entrypoints.openai.api_server import build_app, decorate_logs, \
     init_app_state, setup_server, \
@@ -35,7 +35,7 @@ async def create_vllm(server_status, port):
     print(f"  CUDA_VISIBLE_DEVICES: {os.environ.get('CUDA_VISIBLE_DEVICES', 'NOT SET')}")
     print(f"  torch.cuda.is_available(): {torch.cuda.is_available()}")
 
-    os.environ["HUGGING_FACE_HUB_TOKEN"] = get_hf_token()
+    export_hf_token()
 
     config = get_config()
 

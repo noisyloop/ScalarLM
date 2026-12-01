@@ -60,6 +60,13 @@ async def get_prometheus_metrics():
 
 add_ui(app)
 
+# Optional API-key auth (enabled when api_keys / SCALARLM_API_KEYS is set).
+# Registered before CORS so 401 responses still carry CORS headers.
+from cray_infra.api.fastapi.auth import add_auth
+from cray_infra.util.get_config import get_config
+
+add_auth(app, get_config())
+
 origins = [
     "http://localhost:5173",
 ]
